@@ -1,0 +1,15 @@
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    container_name: poc-keycloak
+    # start-dev: HTTP, no TLS, hostname derived from the request (http://localhost:8180).
+    # Standard token exchange (token-exchange-standard:v2) is on by default;
+    # DPoP is a supported feature since 26.4 - enabled explicitly here for clarity.
+    command: ["start-dev", "--import-realm", "--features=dpop"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+    ports:
+      - "8180:8080"
+    volumes:
+      - ./keycloak/realm-poc.json:/opt/keycloak/data/import/realm-poc.json:ro

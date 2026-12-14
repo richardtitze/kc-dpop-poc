@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>Keycloak token exchange + DPoP POC</title>
+    <style>
+        :root { --ok: #1a7f37; --bad: #cf222e; --muted: #57606a; --line: #d0d7de; --bg: #f6f8fa; }
+        body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; color: #1f2328; }
+        header { padding: 16px 32px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+        main { padding: 24px 32px; max-width: 1400px; }
+        h1 { font-size: 20px; margin: 0; }
+        h2 { font-size: 17px; margin: 32px 0 8px; }
+        p.lead { color: var(--muted); margin-top: 0; }
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+        .card { border: 1px solid var(--line); border-radius: 8px; padding: 16px; background: #fff; }
+        .card h3 { margin: 0 0 8px; font-size: 15px; }
+        dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0 0 12px; font-size: 14px; }
+        dt { color: var(--muted); }
+        dd { margin: 0; font-family: ui-monospace, monospace; word-break: break-all; }
+        pre { background: var(--bg); border-radius: 6px; padding: 12px; font-size: 12px; overflow: auto; max-height: 360px; margin: 0; }
+        table { border-collapse: collapse; width: 100%; font-size: 13px; }
+        th, td { border-bottom: 1px solid var(--line); padding: 8px; text-align: left; vertical-align: top; }
+        th { background: var(--bg); }
+        td.mono { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; max-width: 420px; }
+        .pass { color: var(--ok); font-weight: 600; }
+        .fail { color: var(--bad); font-weight: 600; }
+        .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; }
+        .badge.ok { background: #dafbe1; color: var(--ok); }
+        .badge.bad { background: #ffebe9; color: var(--bad); }
+        .error { background: #ffebe9; border: 1px solid #ff8182; border-radius: 6px; padding: 12px; }
+        button, a.button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; text-decoration: none; color: inherit; }
+        form { display: inline; }
+    </style>
+</head>
+<body>
+<header>
+    <h1>Keycloak token exchange + DPoP POC</h1>
+    <div th:if="${username}">
+        Signed in as <strong th:text="${username}">alice</strong>
+        <form th:action="@{/logout}" method="post"><button type="submit">Log out</button></form>
+    </div>
+</header>
+
+<main>
+    <div th:unless="${username}">
+        <p class="lead">Log in through Keycloak (OIDC authorization code + PKCE). Demo user: <code>alice</code> / <code>alice</code>.</p>
+        <a class="button" th:href="@{/oauth2/authorization/keycloak}">Log in with Keycloak</a>
+    </div>
+
+    <div th:if="${username}">
+        <p class="lead">
+            This client's DPoP key thumbprint (RFC 7638):
+            <code th:text="${dpopThumbprint}">thumbprint</code>
+        </p>
+
+        <div class="error" th:if="${error}">
+            <strong>Something failed:</strong> <span th:text="${error}">error</span>
+        </div>
+
+        <div class="grid" th:if="${loginToken}">
+            <div class="card">
+                <h3>1 · Access token from the OIDC login of <code>poc-client</code> (subject token)</h3>
+                <dl>
+                    <dt>token_type</dt><dd th:text="${loginToken.tokenType()}">Bearer</dd>
+                    <dt>aud</dt><dd th:text="${loginToken.audience()}">aud</dd>
+                    <dt>azp</dt><dd th:text="${loginToken.authorizedParty()}">azp</dd>
+                    <dt>scope</dt><dd th:text="${loginToken.scopes()}">scope</dd>
+                    <dt>cnf.jkt</dt><dd th:text="${loginToken.jkt()} ?: '— (not sender-constrained)'">-</dd>
+                    <dt>expires</dt><dd th:text="${loginToken.expiresAt()}">exp</dd>
+                </dl>
+                <pre th:text="${loginToken.claims()}">{}</pre>
+            </div>
+
+            <div class="card" th:if="${exchangedToken}">
+                <h3>
+                    2 · Token after RFC 8693 exchange by <code>poc-exchange-client</code>
+                    <span class="badge ok" th:if="${bound}">DPoP-bound to this client's key</span>
+                    <span class="badge bad" th:unless="${bound}">NOT bound to this client's key</span>
+                </h3>
+                <dl>
+                    <dt>token_type</dt><dd th:text="${exchangedToken.tokenType()}">DPoP</dd>
+                    <dt>aud</dt><dd th:text="${exchangedToken.audience()}">aud</dd>
+                    <dt>azp</dt><dd th:text="${exchangedToken.authorizedParty()}">azp</dd>
+                    <dt>scope</dt><dd th:text="${exchangedToken.scopes()}">scope</dd>
+                    <dt>cnf.jkt</dt><dd th:text="${exchangedToken.jkt()}">jkt</dd>
+                    <dt>expires</dt><dd th:text="${exchangedToken.expiresAt()}">exp</dd>
+                </dl>
+                <pre th:text="${exchangedToken.claims()}">{}</pre>
+                <div style="margin-top: 12px">
+                    <form th:action="@{/exchange/reset}" method="post">
+                        <button type="submit">Force a new token exchange</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <div th:if="${exchangeResults}">
+            <h2>Keycloak-side checks on the exchange (raw token endpoint calls)</h2>
+            <p class="lead"><code>poc-exchange-client</code> has <em>Standard token exchange</em> and
+                <em>Require DPoP bound tokens</em> on; <code>poc-client</code> has token exchange off.</p>
+            <table>
+                <thead>
+                <tr><th>Scenario</th><th>What is sent</th><th>Expected</th><th>Actual</th><th>Keycloak response</th></tr>
+                </thead>
+                <tbody>
+                <tr th:each="r : ${exchangeResults}">
+                    <td><strong th:text="${r.name()}">name</strong></td>
+                    <td th:text="${r.description()}">desc</td>
+                    <td th:text="${r.expected()}">400</td>
+                    <td th:class="${r.passed()} ? 'pass' : 'fail'"
+                        th:text="${r.actualStatus()} + (${r.passed()} ? ' ✔' : ' ✘')">400</td>
+                    <td class="mono"><pre th:if="${r.body()}" th:text="${r.body()}"></pre></td>
+                </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div th:if="${results}">
+            <h2>3 · Calls to the resource server (http://localhost:8081/api/orders)</h2>
+            <p class="lead">Each scenario runs live on every page load. Expected and actual status must match.</p>
+            <table>
+                <thead>
+                <tr>
+                    <th>Scenario</th><th>What is sent</th><th>Expected</th><th>Actual</th>
+                    <th>WWW-Authenticate</th><th>Body</th>
+                </tr>
+                </thead>
+                <tbody>
+                <tr th:each="r : ${results}">
+                    <td><strong th:text="${r.name()}">name</strong></td>
+                    <td th:text="${r.description()}">desc</td>
+                    <td th:text="${r.expected()}">200</td>
+                    <td th:class="${r.passed()} ? 'pass' : 'fail'"
+                        th:text="${r.actualStatus()} + (${r.passed()} ? ' ✔' : ' ✘')">200</td>
+                    <td class="mono" th:text="${r.wwwAuthenticate()}"></td>
+                    <td class="mono"><pre th:if="${r.body()}" th:text="${r.body()}"></pre></td>
+                </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</main>
+</body>
+</html>

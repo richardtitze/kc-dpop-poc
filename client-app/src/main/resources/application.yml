@@ -1,0 +1,49 @@
+server:
+  port: 8080
+  servlet:
+    session:
+      # Apps all run on "localhost"; cookies ignore ports, so use a distinct name.
+      cookie:
+        name: POC_CLIENT_SESSION
+
+spring:
+  application:
+    name: client-app
+  security:
+    oauth2:
+      client:
+        provider:
+          keycloak:
+            issuer-uri: http://localhost:8180/realms/poc
+            user-name-attribute: preferred_username
+        registration:
+          # 1) OIDC login (authorization code + PKCE). Produces the *subject token*.
+          keycloak:
+            provider: keycloak
+            client-id: poc-client
+            client-secret: poc-client-secret
+            client-authentication-method: client_secret_basic
+            authorization-grant-type: authorization_code
+            redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
+            scope: openid,profile,email
+          # 2) RFC 8693 token exchange for the Orders API, performed by a *separate*
+          #    Keycloak client (Standard token exchange on, "Require DPoP bound tokens" on).
+          #    Narrower scope + audience, DPoP-bound result.
+          orders-api:
+            provider: keycloak
+            client-id: poc-exchange-client
+            client-secret: poc-exchange-client-secret
+            client-authentication-method: client_secret_basic
+            authorization-grant-type: "urn:ietf:params:oauth:grant-type:token-exchange"
+            scope: "orders:read"
+
+poc:
+  resource-server:
+    base-url: http://localhost:8081
+    # Sent as the RFC 8693 "audience" parameter.
+    audience: poc-resource-server
+
+logging:
+  level:
+    com.example.poc: DEBUG
+    org.springframework.security: INFO

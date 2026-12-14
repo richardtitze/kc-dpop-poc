@@ -1,0 +1,32 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: resource-server
+
+poc:
+  resource-server:
+    # Must match the "iss" claim exactly.
+    issuer-uri: http://localhost:8180/realms/poc
+    # Signature keys. Configured explicitly so startup does not depend on Keycloak being up.
+    jwk-set-uri: http://localhost:8180/realms/poc/protocol/openid-connect/certs
+    # This API's identifier - must be present in "aud".
+    audience: poc-resource-server
+    # Clients allowed to call this API (checked against "azp"). Exchanged tokens carry
+    # azp=poc-exchange-client; the login client's tokens are rejected.
+    allowed-clients:
+      - poc-exchange-client
+    clock-skew: 30s
+    # Online check at the authorization server (revocation / logout / session end).
+    introspection:
+      enabled: true
+      uri: http://localhost:8180/realms/poc/protocol/openid-connect/token/introspect
+      client-id: poc-resource-server
+      client-secret: poc-resource-server-secret
+
+logging:
+  level:
+    com.example.poc: DEBUG
+    # Set to TRACE to see every filter decision, including DPoP proof validation.
+    org.springframework.security: INFO
